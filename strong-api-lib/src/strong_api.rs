@@ -1,5 +1,5 @@
 use crate::models::auth::LoginResponse;
-use crate::models::error::ApiErrorResponse;
+use crate::models::error::error_from_response;
 use crate::models::measurement::MeasurementsResponse;
 use crate::models::workout::UserResponse;
 use reqwest::{
@@ -17,6 +17,8 @@ pub struct StrongApi {
     pub refresh_token: Option<String>,
     pub access_token: Option<String>,
     pub user_id: Option<String>,
+    /// Stable per-installation id sent with `login` (the Strong app generates one per install).
+    pub device_id: Option<String>,
 }
 
 #[derive(Debug)]
@@ -55,6 +57,7 @@ impl StrongApi {
             refresh_token: None,
             access_token: None,
             user_id: None,
+            device_id: None,
         }
     }
 
@@ -85,6 +88,11 @@ impl StrongApi {
     }
 
     /// Logs in to the Strong backend using the provided username/e-mail and password.
+    ///
+    /// Sends `device_id` as `deviceId` if it is set, like the Strong app does.
+    /// If the backend requires MFA, this returns a
+    /// [`MfaRequiredError`](crate::models::error::MfaRequiredError); finish the login with
+    /// [`mfa_verify`](Self::mfa_verify).
     pub async fn login(
         &mut self,
         username: &str,
@@ -94,58 +102,66 @@ impl StrongApi {
             .url
             .join("auth/login")
             .expect("joining auth/login has failed, check the base URL");
-        let body = json!({
+        let mut body = json!({
             "usernameOrEmail": username,
             "password": password
         });
+        if let Some(device_id) = &self.device_id {
+            body["deviceId"] = json!(device_id);
+        }
 
-        let response = self
-            .client
-            .post(url)
-            .headers(self.headers.clone())
-            .json(&body)
-            .send()
-            .await?;
-        let response_text = response.text().await.expect("failed to read response body");
+        let parsed = self.post_auth(url, &body, None).await?;
+        self.apply_login(parsed)
+    }
 
-        let parsed: LoginResponse = serde_json::from_str(&response_text)?;
+    /// Completes an MFA login. `challenge` comes from the `MFA_REQUIRED` login response,
+    /// `token` from the `strongapp://mfa-redirect?challenge=…&token=…` link that the
+    /// MFA web page redirects to after the e-mailed code has been entered.
+    pub async fn mfa_verify(
+        &mut self,
+        challenge: &str,
+        token: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let url = self
+            .url
+            .join("auth/mfa/verify")
+            .expect("joining auth/mfa/verify has failed, check the base URL");
+        let body = json!({
+            "challenge": challenge,
+            "token": token
+        });
 
-        self.access_token = parsed.access_token;
-        self.refresh_token = parsed.refresh_token;
-        self.user_id = parsed.user_id;
-
-        Ok(())
+        let parsed = self.post_auth(url, &body, None).await?;
+        self.apply_login(parsed)
     }
 
     /// Refreshes the access token using tokens obtained during login.
     pub async fn refresh(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.refresh_with_idempotency_key(None).await
+    }
+
+    /// Refreshes the access token using tokens obtained during login.
+    ///
+    /// Like the Strong app, this sends no `Authorization` header (the access token is usually
+    /// expired by now). Refresh tokens appear to be single-use: pass the same `idempotency_key`
+    /// when retrying a refresh with the same refresh token, so a lost response can be replayed.
+    pub async fn refresh_with_idempotency_key(
+        &mut self,
+        idempotency_key: Option<&str>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let url = self
             .url
             .join("auth/login/refresh")
             .expect("joining auth/login/refresh has failed, check the base URL");
+        let access_token = self.access_token.as_ref().ok_or("Missing access token")?;
+        let refresh_token = self.refresh_token.as_ref().ok_or("Missing refresh token")?;
         let body = json!({
-            "accessToken": self.access_token,
-            "refreshToken": self.refresh_token
+            "accessToken": access_token,
+            "refreshToken": refresh_token
         });
 
-        // Ensure the access token exists
-        let access_token = self.access_token.clone().ok_or("Missing access token")?;
-        let response = self
-            .client
-            .post(url)
-            .bearer_auth(&access_token)
-            .headers(self.headers.clone())
-            .json(&body)
-            .send()
-            .await?;
-
-        let response_text = response.text().await.expect("failed to read response body");
-        let parsed: LoginResponse = serde_json::from_str(&response_text)?;
-
-        self.access_token = parsed.access_token;
-        self.refresh_token = parsed.refresh_token;
-
-        Ok(())
+        let parsed = self.post_auth(url, &body, idempotency_key).await?;
+        self.apply_refresh(parsed)
     }
 
     /// Refreshes the access token using tokens passed as parameters.
@@ -160,25 +176,67 @@ impl StrongApi {
             .join("auth/login/refresh")
             .expect("joining auth/login/refresh has failed, check the base URL");
         let body = json!({
-            "accessToken": access_token.clone(),
+            "accessToken": access_token,
             "refreshToken": refresh_token,
         });
 
-        let response = self
-            .client
-            .post(url)
-            .bearer_auth(&access_token)
-            .headers(self.headers.clone())
-            .json(&body)
-            .send()
-            .await?;
-        let response_text = response.text().await.expect("failed to read response body");
-        let parsed: LoginResponse = serde_json::from_str(&response_text)?;
+        let parsed = self.post_auth(url, &body, None).await?;
+        self.apply_refresh(parsed)
+    }
 
-        self.access_token = parsed.access_token;
+    /// Stores the tokens returned by `auth/login` or `auth/mfa/verify`.
+    fn apply_login(&mut self, parsed: LoginResponse) -> Result<(), Box<dyn std::error::Error>> {
+        let access_token = parsed
+            .access_token
+            .ok_or("Login response contained no access token")?;
+        let user_id = parsed
+            .user_id
+            .ok_or("Login response contained no user id")?;
+
+        self.access_token = Some(access_token);
         self.refresh_token = parsed.refresh_token;
-
+        self.user_id = Some(user_id);
         Ok(())
+    }
+
+    /// Stores the tokens returned by `auth/login/refresh`.
+    /// `user_id` is only overwritten if the response contains one.
+    fn apply_refresh(&mut self, parsed: LoginResponse) -> Result<(), Box<dyn std::error::Error>> {
+        let access_token = parsed
+            .access_token
+            .ok_or("Refresh response contained no access token")?;
+        self.access_token = Some(access_token);
+        if parsed.refresh_token.is_some() {
+            self.refresh_token = parsed.refresh_token;
+        }
+        if parsed.user_id.is_some() {
+            self.user_id = parsed.user_id;
+        }
+        Ok(())
+    }
+
+    /// POSTs to an unauthenticated auth endpoint and parses the `LoginResponse`.
+    /// Non-2xx responses (e.g. HTTP 403 `MFA_REQUIRED`) are returned as errors.
+    async fn post_auth(
+        &self,
+        url: Url,
+        body: &serde_json::Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<LoginResponse, Box<dyn std::error::Error>> {
+        let mut request = self.client.post(url).headers(self.headers.clone());
+        if let Some(key) = idempotency_key {
+            request = request.header("Idempotency-Key", key);
+        }
+        let response = request.json(body).send().await?;
+
+        let status = response.status();
+        let response_text = response.text().await?;
+
+        if !status.is_success() {
+            return Err(error_from_response(status, &response_text));
+        }
+
+        Ok(serde_json::from_str(&response_text)?)
     }
 
     /// Gets the user data for the currently logged-in user.
@@ -223,8 +281,7 @@ impl StrongApi {
         let response_text = response.text().await.expect("failed to read response body");
 
         if !status.is_success() {
-            let api_error: ApiErrorResponse = serde_json::from_str(&response_text)?;
-            return Err(Box::new(api_error));
+            return Err(error_from_response(status, &response_text));
         }
 
         let parsed: UserResponse = serde_json::from_str(&response_text)?;

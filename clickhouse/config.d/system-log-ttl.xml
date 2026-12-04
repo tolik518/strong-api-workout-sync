@@ -1,0 +1,20 @@
+<!-- Retention for ClickHouse's own system log tables (they had none: ~41 GB by 2026-12-04).
+     Applied to existing tables with ALTER ... MODIFY TTL on 2026-12-04; this keeps new/recreated
+     tables the same. Tables with a shorter built-in TTL keep it (processors_profile_log 30d,
+     blob_storage_log 30d, asynchronous_insert_log 3d). -->
+<clickhouse>
+    <text_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></text_log>
+    <trace_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></trace_log>
+    <metric_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></metric_log>
+    <asynchronous_metric_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></asynchronous_metric_log>
+    <latency_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></latency_log>
+    <query_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></query_log>
+    <part_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></part_log>
+    <error_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></error_log>
+    <query_metric_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></query_metric_log>
+    <query_thread_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></query_thread_log>
+    <query_views_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></query_views_log>
+    <backup_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></backup_log>
+    <crash_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></crash_log>
+    <s3queue_log><ttl>event_date + INTERVAL 90 DAY DELETE</ttl></s3queue_log>
+</clickhouse>

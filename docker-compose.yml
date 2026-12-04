@@ -1,36 +1,40 @@
 services:
   strong-sync-service:
-    image: factorion-bot:${VERSION}
+    build:
+      context: .
+    image: strong-sync-service:${VERSION:-latest}
     container_name: strong-sync-service
-    restart: unless-stopped
-    depends_on:
-      clickhouse-server:
-        condition: service_started
     volumes:
+      # also holds strong-tokens.json (STRONG_TOKEN_FILE), which must survive redeploys
       - ./:/usr/strong-sync-service
     networks:
       - service-network
+    restart: unless-stopped
 
   clickhouse-server:
-    image: clickhouse/clickhouse-server:latest
+    # Pinned (was :latest). 26.11 was tested against a copy of the data on 2026-12-04; bump here
+    # to upgrade, after exporting workouts.workout_sets (upgraded data dirs can't go back).
+    image: clickhouse/clickhouse-server:25.7.4.11
     container_name: clickhouse-server
-    restart: unless-stopped
     volumes:
       - ./clickhouse/data:/var/lib/clickhouse
       - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql
+      # 90-day TTL for the system log tables (see the file)
+      - ./clickhouse/config.d/system-log-ttl.xml:/etc/clickhouse-server/config.d/system-log-ttl.xml:ro
       - /var/log/clickhouse-server:/var/log/clickhouse-server
     ports:
-      - "8123:8123"
-      - "9000:9000"
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9000:9000"
     environment:
       - CLICKHOUSE_DB=workouts
       - CLICKHOUSE_USER=tolik518
-      - CLICKHOUSE_PASSWORD=admin
+      - CLICKHOUSE_PASSWORD=${CLICKHOUSE_PASS}
     networks:
       service-network:
         aliases:
           - clickhouse-server
+    restart: unless-stopped
 
 networks:
   service-network:
-    external: true
+     external: true

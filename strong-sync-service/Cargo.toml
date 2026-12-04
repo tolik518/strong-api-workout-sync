@@ -1,6 +1,6 @@
 [package]
 name = "strong-sync-service"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 
 [dependencies]
@@ -11,8 +11,9 @@ serde_json = "1.0"
 tokio = { version = "1", features = ["full"] }
 clickhouse = { version = "0.13.3", features = ["inserter", "time", "uuid"] }
 serde = { version = "1.0.219", features = ["derive"] }
-uuid = { version = "1.15.1", features = ["serde"] }
+uuid = { version = "1.15.1", features = ["serde", "v4"] }
 time = { version = "0.3.40", features = ["parsing", "macros", "formatting"] }
 
 [dev-dependencies]
+wiremock = "0.6"
 clickhouse = { version = "0.13.3", features = ["test-util"] }

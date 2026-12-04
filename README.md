@@ -36,11 +36,38 @@ You can find the Grafana JSON for the [heatmap](./examples/grafana/heatmap.json)
     CLICKHOUSE_PASS=
     CLICKHOUSE_DATABASE=workouts
     CLICKHOUSE_TABLE=workout_sets
+
+    # Optional, see "Authentication / MFA" below
+    # STRONG_TOKEN_FILE=strong-tokens.json
     ```
-3. Run with `cargo run`
+3. Log in once (MFA, see below) with `cargo run -- login`
+4. Run with `cargo run`
+
+### Authentication / MFA
+
+Strong e-mails a 6-digit verification code (MFA) for password logins from unknown devices.
+The service therefore keeps its session in `STRONG_TOKEN_FILE` (default `strong-tokens.json`, in Docker `/usr/strong-sync-service/strong-tokens.json`):
+
+- **Once:** `strong-sync-service login` (in Docker: `docker exec -it strong-sync-service strong-sync-service login`) logs in with `STRONG_USER`/`STRONG_PASS`, asks for the code from the e-mail and saves the tokens and the now trusted device id.
+- **Every run:** the stored tokens are refreshed. If that fails, the service logs in with the password and the trusted device id, which doesn't need MFA.
+- **If Strong asks for MFA again** (device no longer trusted), that run fails, and password logins pause until you run `login` again, so you get at most one e-mail.
+
+Only one place should use a token file. Refresh tokens are single-use, so two copies invalidate each other.
 
 ### Alternatively: Use Docker Compose to run the service:
 
 1. Make sure you have Docker and Docker Compose installed.
 2. Create a `.env` file in the root directory with the same content as above.
 3. Start the service with `docker compose up -d`.
+
+### Deployment
+
+`scripts/deploy.sh` deploys a branch, tag or commit to the server, the same way the `Test and Deploy` workflow does:
+
+```sh
+SSH_TARGET=root@example.com SSH_PATH=/root/services/strong-api-workout-fetch \
+  scripts/deploy.sh <ref> [--token-file strong-tokens.json] [--run]
+```
+
+It checks out the ref on the server, builds the image, replaces the `strong-sync-service` container and leaves ClickHouse untouched.
+`--token-file` uploads a session from `strong-sync-service login`, and `--run` runs the sync once afterwards.

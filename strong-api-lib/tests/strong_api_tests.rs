@@ -1,6 +1,7 @@
 use reqwest::Url;
+use strong_api_lib::models::error::{ApiErrorResponse, HttpError, MfaRequiredError};
 use strong_api_lib::strong_api::{Includes, StrongApi};
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 async fn start_server() -> MockServer {
     MockServer::start().await
@@ -103,6 +104,24 @@ async fn test_login_sets_tokens() {
     );
 }
 #[tokio::test]
+async fn test_login_sends_device_id_when_set() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login"))
+        .and(body_json(serde_json::json!({
+            "usernameOrEmail": "user",
+            "password": "pass",
+            "deviceId": "Abc123Def456"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(login_body()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut api = api(&server);
+    api.device_id = Some("Abc123Def456".to_string());
+    api.login("user", "pass").await.unwrap();
+}
+#[tokio::test]
 async fn test_login_invalid_json_returns_error() {
     let server = start_server().await;
     Mock::given(method("POST"))
@@ -117,6 +136,73 @@ async fn test_login_invalid_json_returns_error() {
 async fn test_login_send_failure_returns_error() {
     let mut api = refused_api();
     assert!(api.login("user", "pass").await.is_err());
+}
+#[tokio::test]
+async fn test_login_mfa_required_returns_mfa_error() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+            "messageToUser": "A verification code has been sent to your email.",
+            "redirectUrl": "https://auth.strongapp.com/auth/mfa/abc123",
+            "challenge": "abc123",
+            "expiresAt": "2026-12-04T12:00:00Z",
+            "code": "MFA_REQUIRED",
+            "description": "MFA required by policy"
+        })))
+        .mount(&server)
+        .await;
+    let mut api = api(&server);
+    let err = api.login("user", "pass").await.unwrap_err();
+    let mfa = err
+        .downcast_ref::<MfaRequiredError>()
+        .expect("expected MfaRequiredError");
+    assert_eq!(mfa.challenge.as_deref(), Some("abc123"));
+    assert!(err.to_string().contains("MFA_REQUIRED"));
+    assert!(api.access_token.is_none());
+    assert!(api.user_id.is_none());
+}
+#[tokio::test]
+async fn test_login_api_error_response_returns_api_error() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+            "code": "INVALID_CREDENTIALS",
+            "description": "Wrong password"
+        })))
+        .mount(&server)
+        .await;
+    let err = api(&server).login("user", "pass").await.unwrap_err();
+    assert!(err.downcast_ref::<ApiErrorResponse>().is_some());
+    assert!(err.to_string().contains("INVALID_CREDENTIALS"));
+}
+#[tokio::test]
+async fn test_login_non_json_error_body_returns_http_error() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login"))
+        .respond_with(
+            ResponseTemplate::new(500)
+                .set_body_string("\"Something went wrong. Please try again later.\""),
+        )
+        .mount(&server)
+        .await;
+    let err = api(&server).login("user", "pass").await.unwrap_err();
+    let http = err.downcast_ref::<HttpError>().expect("expected HttpError");
+    assert_eq!(http.status.as_u16(), 500);
+    assert!(err.to_string().contains("Something went wrong"));
+}
+#[tokio::test]
+async fn test_login_success_without_tokens_returns_error() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+        .mount(&server)
+        .await;
+    let err = api(&server).login("user", "pass").await.unwrap_err();
+    assert!(err.to_string().contains("no access token"));
 }
 // ---------------------------------------------------------------------------
 // refresh — happy path + error paths
@@ -171,6 +257,122 @@ async fn test_refresh_send_failure_returns_error() {
     api.access_token = Some("token".to_string());
     api.refresh_token = Some("refresh".to_string());
     assert!(api.refresh().await.is_err());
+}
+#[tokio::test]
+async fn test_refresh_error_status_returns_error_and_keeps_tokens() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login/refresh"))
+        .respond_with(ResponseTemplate::new(401).set_body_json(serde_json::json!({
+            "code": "INVALID_REFRESH_TOKEN",
+            "description": "Refresh token expired"
+        })))
+        .mount(&server)
+        .await;
+    let mut api = api(&server);
+    api.access_token = Some("old-access".to_string());
+    api.refresh_token = Some("old-refresh".to_string());
+    let err = api.refresh().await.unwrap_err();
+    assert!(err.to_string().contains("INVALID_REFRESH_TOKEN"));
+    assert_eq!(api.access_token.as_deref(), Some("old-access"));
+    assert_eq!(api.refresh_token.as_deref(), Some("old-refresh"));
+}
+#[tokio::test]
+async fn test_refresh_keeps_user_id_when_response_has_none() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login/refresh"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "accessToken": "new-access-token",
+            "refreshToken": "new-refresh-token"
+        })))
+        .mount(&server)
+        .await;
+    let mut api = api(&server);
+    api.access_token = Some("old-access".to_string());
+    api.refresh_token = Some("old-refresh".to_string());
+    api.user_id = Some("00000000-0000-0000-0000-000000000001".to_string());
+    api.refresh().await.unwrap();
+    assert_eq!(api.access_token.as_deref(), Some("new-access-token"));
+    assert_eq!(
+        api.user_id.as_deref(),
+        Some("00000000-0000-0000-0000-000000000001")
+    );
+}
+#[tokio::test]
+async fn test_refresh_sends_no_bearer_and_idempotency_key() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/login/refresh"))
+        .and(header("Idempotency-Key", "key-1"))
+        .and(body_json(serde_json::json!({
+            "accessToken": "old-access",
+            "refreshToken": "old-refresh"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "accessToken": "new-access-token",
+            "refreshToken": "new-refresh-token"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut api = api(&server);
+    api.access_token = Some("old-access".to_string());
+    api.refresh_token = Some("old-refresh".to_string());
+    api.refresh_with_idempotency_key(Some("key-1"))
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests[0].headers.get("authorization").is_none());
+    assert_eq!(api.refresh_token.as_deref(), Some("new-refresh-token"));
+}
+#[tokio::test]
+async fn test_refresh_without_refresh_token_returns_error() {
+    let mut api = refused_api();
+    api.access_token = Some("token".to_string());
+    let err = api.refresh().await.unwrap_err();
+    assert!(err.to_string().contains("Missing refresh token"));
+}
+// ---------------------------------------------------------------------------
+// mfa_verify
+// ---------------------------------------------------------------------------
+#[tokio::test]
+async fn test_mfa_verify_sets_tokens() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/mfa/verify"))
+        .and(body_json(serde_json::json!({
+            "challenge": "abc123",
+            "token": "tok"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(login_body()))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut api = api(&server);
+    api.mfa_verify("abc123", "tok").await.unwrap();
+    assert_eq!(api.access_token.as_deref(), Some("test-access-token"));
+    assert_eq!(api.refresh_token.as_deref(), Some("test-refresh-token"));
+    assert_eq!(
+        api.user_id.as_deref(),
+        Some("00000000-0000-0000-0000-000000000001")
+    );
+}
+#[tokio::test]
+async fn test_mfa_verify_error_status_returns_error() {
+    let server = start_server().await;
+    Mock::given(method("POST"))
+        .and(path("/auth/mfa/verify"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(serde_json::json!({
+            "code": "INVALID_TOKEN",
+            "description": "Invalid MFA token"
+        })))
+        .mount(&server)
+        .await;
+    let mut api = api(&server);
+    let err = api.mfa_verify("abc123", "bad").await.unwrap_err();
+    assert!(err.to_string().contains("INVALID_TOKEN"));
+    assert!(api.access_token.is_none());
 }
 // ---------------------------------------------------------------------------
 // get_user — happy path + all error paths

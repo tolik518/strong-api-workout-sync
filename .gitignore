@@ -5,3 +5,5 @@ response.json
 /clickhouse/data
 /response_*.json
 *.log
+strong-tokens.json
+strong-tokens.tmp

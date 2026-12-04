@@ -1,4 +1,6 @@
+mod auth;
 mod clickhouse_saver;
+mod token_store;
 
 use dotenvy::dotenv;
 use reqwest::Url;
@@ -22,15 +24,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Load configuration from environment variables.
     let config = load_config()?;
     let url = Url::parse(&config.strong_backend).expect("STRONG_BACKEND is not a valid URL");
+    let token_path = Path::new(&config.token_file);
+
+    // One-time interactive login (MFA), saves the tokens for scheduled runs.
+    if args.get(1).map(String::as_str) == Some("login") {
+        let mut strong_api = StrongApi::new(url);
+        return auth::interactive_login(
+            &mut strong_api,
+            &config.username,
+            &config.password,
+            token_path,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        )
+        .await;
+    }
 
     // Initialize the API and ClickHouse saver.
     let mut strong_api = StrongApi::new(url);
     let clickhouse_saver = create_clickhouse_saver(&config);
 
-    // Log in to the API.
-    strong_api
-        .login(config.username.as_str(), config.password.as_str())
-        .await?;
+    // Authenticate: refresh the stored tokens, or log in with the trusted device id.
+    auth::authenticate(
+        &mut strong_api,
+        &config.username,
+        &config.password,
+        token_path,
+    )
+    .await?;
 
     // Get the measurements (either from file or API).
     let measurements_response = get_measurements_response(&mut strong_api).await?;
@@ -68,6 +89,7 @@ struct Config {
     clickhouse_pass: String,
     clickhouse_database: String,
     clickhouse_table: String,
+    token_file: String,
 }
 
 /// Load configuration values from environment variables.
@@ -82,6 +104,8 @@ fn load_config() -> Result<Config, Box<dyn std::error::Error>> {
         clickhouse_database: env::var("CLICKHOUSE_DATABASE")
             .expect("CLICKHOUSE_DATABASE must be set"),
         clickhouse_table: env::var("CLICKHOUSE_TABLE").expect("CLICKHOUSE_TABLE must be set"),
+        token_file: env::var("STRONG_TOKEN_FILE")
+            .unwrap_or_else(|_| "strong-tokens.json".to_string()),
     })
 }
 
