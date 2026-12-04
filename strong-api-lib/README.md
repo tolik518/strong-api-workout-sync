@@ -20,8 +20,11 @@ use strong_api_lib::data_transformer::DataTransformer;
 let url = Url::parse("https://your-strong-backend.example.com").unwrap();
 let mut api = StrongApi::new(url);
 
-// Authenticate
+// Authenticate. Strong usually answers with MFA_REQUIRED (an `MfaRequiredError`):
+// open its redirect URL with `redirectUrl=strongapp://mfa-redirect`, enter the e-mailed
+// code, then pass `challenge` and `token` from the resulting strongapp:// link to mfa_verify.
 api.login("user@example.com", "password").await?;
+// api.mfa_verify(&challenge, &token).await?;
 
 // Refresh token (uses internally stored tokens)
 api.refresh().await?;
@@ -82,7 +85,8 @@ Workout
 | Method | Path | Function |
 |---|---|---|
 | `POST` | `auth/login` | `login()` |
-| `POST` | `auth/login/refresh` | `refresh()` / `refresh_by_tokens()` |
+| `POST` | `auth/mfa/verify` | `mfa_verify()` |
+| `POST` | `auth/login/refresh` | `refresh()` / `refresh_with_idempotency_key()` / `refresh_by_tokens()` |
 | `GET` | `api/users/{user_id}` | `get_user()` |
 | `GET` | `api/measurements?page={n}` | `get_measurements()` |
 | `GET` | `api/logs/{user_id}` | `get_logs_raw()` |

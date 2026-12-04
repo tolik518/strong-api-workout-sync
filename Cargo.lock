@@ -1402,7 +1402,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "strong-api-lib"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "reqwest",
  "serde",
@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "strong-sync-service"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "clickhouse",
  "dotenvy",
@@ -1424,6 +1424,7 @@ dependencies = [
  "time",
  "tokio",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]
@@ -1742,6 +1743,7 @@ version = "1.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0f540e3240398cce6128b64ba83fdbdd86129c16a3aa1a3a252efd66eb3d587"
 dependencies = [
+ "getrandom 0.3.1",
  "serde",
 ]
 

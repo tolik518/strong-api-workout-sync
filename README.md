@@ -36,8 +36,26 @@ You can find the Grafana JSON for the [heatmap](./examples/grafana/heatmap.json)
     CLICKHOUSE_PASS=
     CLICKHOUSE_DATABASE=workouts
     CLICKHOUSE_TABLE=workout_sets
+
+    # Optional, see "Authentication / MFA" below
+    # STRONG_TOKEN_FILE=strong-tokens.json
     ```
-3. Run with `cargo run`
+3. Log in once (MFA, see below) with `cargo run -- login`
+4. Run with `cargo run`
+
+### Authentication / MFA
+
+Strong requires an e-mailed verification code (MFA) for every password login.
+So the sync never logs in with your password. It refreshes tokens stored in `STRONG_TOKEN_FILE` (default `strong-tokens.json`, in Docker `/usr/strong-sync-service/strong-tokens.json`), and fails with a hint to log in again if they are missing or rejected.
+
+Create the tokens once with `strong-sync-service login` (in Docker: `docker exec -it <container> strong-sync-service login`):
+
+1. It logs in with `STRONG_USER`/`STRONG_PASS`, which makes Strong e-mail you a code, and prints a link.
+2. Open the link in a **desktop** browser (on the phone the Strong app would intercept and use up the result), with the developer tools open (F12, Network tab, "Preserve log").
+3. Enter the code from the e-mail on the page.
+4. The page then redirects to `strongapp://mfa-redirect?challenge=…&token=…`, which the browser can't open. Copy that link from the Network tab, the console or the address bar and paste it into the terminal.
+
+Only one place should use a token file. Refresh tokens appear to be single-use, so two copies would invalidate each other.
 
 ### Alternatively: Use Docker Compose to run the service:
 
