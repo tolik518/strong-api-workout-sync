@@ -78,7 +78,10 @@ docker compose build "$SERVICE"
 echo "==> Replacing the container"
 # strong-api-fetch: container name before the rename
 for old in strong-api-fetch "$SERVICE"; do
-    docker rm -f "$old" >/dev/null 2>&1 && echo "removed $old" || true
+    if docker container inspect "$old" >/dev/null 2>&1; then
+        docker rm -f "$old" >/dev/null
+        echo "removed $old"
+    fi
 done
 docker compose up -d --no-deps "$SERVICE"
 
