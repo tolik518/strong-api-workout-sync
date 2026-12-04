@@ -44,9 +44,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut strong_api = StrongApi::new(url);
     let clickhouse_saver = create_clickhouse_saver(&config);
 
-    // Authenticate by refreshing the stored tokens. Never falls back to a password login,
-    // because every password login e-mails an MFA code.
-    auth::refresh_stored_tokens(&mut strong_api, token_path).await?;
+    // Authenticate: refresh the stored tokens, or log in with the trusted device id.
+    auth::authenticate(
+        &mut strong_api,
+        &config.username,
+        &config.password,
+        token_path,
+    )
+    .await?;
 
     // Get the measurements (either from file or API).
     let measurements_response = get_measurements_response(&mut strong_api).await?;

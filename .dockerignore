@@ -1,2 +1,10 @@
+# Build context: only the sources are needed (.env is copied into the image, keep it)
+.git
+target
+clickhouse
+log.log
+*.log
+*.bak*
 strong-tokens.json
 strong-tokens.tmp
+measurements.json

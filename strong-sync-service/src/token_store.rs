@@ -5,8 +5,8 @@ use std::path::Path;
 
 /// Authentication state persisted between runs.
 ///
-/// Strong requires an e-mailed MFA code for every password login, so the scheduled sync only
-/// refreshes these tokens; `strong-sync-service login` creates them once.
+/// Strong requires an e-mailed MFA code for password logins from unknown devices, so the
+/// scheduled sync refreshes these tokens; `strong-sync-service login` creates them once.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AuthState {
     #[serde(default)]
@@ -22,6 +22,10 @@ pub struct AuthState {
     /// refresh request is sent, so a refresh whose response was lost is retried with the same key.
     #[serde(default)]
     pub refresh_idempotency_key: Option<String>,
+    /// Set when an unattended password login was answered with MFA. Further password logins
+    /// (each one e-mails a code) are skipped until `strong-sync-service login` succeeds.
+    #[serde(default)]
+    pub mfa_blocked: bool,
 }
 
 /// Loads the state from `path`. Returns `Ok(None)` if the file does not exist.
@@ -71,6 +75,7 @@ mod tests {
             user_id: Some("user".into()),
             device_id: Some("device".into()),
             refresh_idempotency_key: None,
+            mfa_blocked: false,
         }
     }
 

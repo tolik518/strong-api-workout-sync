@@ -19,7 +19,7 @@ impl std::error::Error for ApiErrorResponse {}
 /// Returned by `auth/login` (HTTP 403, `code: "MFA_REQUIRED"`) when the Strong backend
 /// requires an e-mailed verification code before it hands out tokens.
 /// Every such response triggers a new e-mail to the account owner.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct MfaRequiredError {
     pub challenge: Option<String>,
     #[serde(rename = "messageToUser")]

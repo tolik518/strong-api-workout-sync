@@ -45,20 +45,29 @@ You can find the Grafana JSON for the [heatmap](./examples/grafana/heatmap.json)
 
 ### Authentication / MFA
 
-Strong requires an e-mailed verification code (MFA) for every password login.
-So the sync never logs in with your password. It refreshes tokens stored in `STRONG_TOKEN_FILE` (default `strong-tokens.json`, in Docker `/usr/strong-sync-service/strong-tokens.json`), and fails with a hint to log in again if they are missing or rejected.
+Strong e-mails a 6-digit verification code (MFA) for password logins from unknown devices.
+The service therefore keeps its session in `STRONG_TOKEN_FILE` (default `strong-tokens.json`, in Docker `/usr/strong-sync-service/strong-tokens.json`):
 
-Create the tokens once with `strong-sync-service login` (in Docker: `docker exec -it <container> strong-sync-service login`):
+- **Once:** `strong-sync-service login` (in Docker: `docker exec -it strong-sync-service strong-sync-service login`) logs in with `STRONG_USER`/`STRONG_PASS`, asks for the code from the e-mail and saves the tokens and the now trusted device id.
+- **Every run:** the stored tokens are refreshed. If that fails, the service logs in with the password and the trusted device id, which doesn't need MFA.
+- **If Strong asks for MFA again** (device no longer trusted), that run fails, and password logins pause until you run `login` again, so you get at most one e-mail.
 
-1. It logs in with `STRONG_USER`/`STRONG_PASS`, which makes Strong e-mail you a code, and prints a link.
-2. Open the link in a **desktop** browser (on the phone the Strong app would intercept and use up the result), with the developer tools open (F12, Network tab, "Preserve log").
-3. Enter the code from the e-mail on the page.
-4. The page then redirects to `strongapp://mfa-redirect?challenge=…&token=…`, which the browser can't open. Copy that link from the Network tab, the console or the address bar and paste it into the terminal.
-
-Only one place should use a token file. Refresh tokens appear to be single-use, so two copies would invalidate each other.
+Only one place should use a token file. Refresh tokens are single-use, so two copies invalidate each other.
 
 ### Alternatively: Use Docker Compose to run the service:
 
 1. Make sure you have Docker and Docker Compose installed.
 2. Create a `.env` file in the root directory with the same content as above.
 3. Start the service with `docker compose up -d`.
+
+### Deployment
+
+`scripts/deploy.sh` deploys a branch, tag or commit to the server, the same way the `Test and Deploy` workflow does:
+
+```sh
+SSH_TARGET=root@example.com SSH_PATH=/root/services/strong-api-workout-fetch \
+  scripts/deploy.sh <ref> [--token-file strong-tokens.json] [--run]
+```
+
+It checks out the ref on the server, builds the image, replaces the `strong-sync-service` container and leaves ClickHouse untouched.
+`--token-file` uploads a session from `strong-sync-service login`, and `--run` runs the sync once afterwards.
